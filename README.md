@@ -24,6 +24,10 @@ pip install ".[fk]"      # adds mujoco for tip-space metrics
 
 `pip install .` also builds an optional C++ gradient (`trajlens._fast`) when a compiler is available. It is 2.3x faster for the derivatives and 1.5x for a whole analysis of a 500,000 sample, 6 joint recording (8.0 s to 5.3 s on one core); the zero-padded FFT in the SPARC metric dominates the rest. Results match numpy to 1e-8. `TRAJLENS_NO_CPP=1` forces numpy; `trajlens.metrics.have_cpp()` tells you which one you got.
 
+## In the browser
+
+`web/index.html` is a static page that runs the same Python package in the browser through Pyodide (numpy and matplotlib, no server, nothing uploaded): pick a CSV and an optional URDF, get the report and the plot. Serve the folder with any static host (`python3 -m http.server -d web`, or GitHub Pages); `web/build.sh` refreshes the copied sources. Tested in headless Chrome against the bundled examples, with a bad file giving a readable error. First load downloads about 10 MB of Python.
+
 ## Quick start
 
 ```bash
