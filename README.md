@@ -65,7 +65,9 @@ Inputs are picked by extension:
 | `VEL_OVER`, `ACC_OVER`, `JERK_OVER` | above the URDF velocity limit, or `--acc-limit` / `--jerk-limit` |
 | `JERK_SPIKE` | a jerk peak more than 6x the rms jerk, typically a velocity jump at a waypoint |
 | `ROUGH` | normalized jerk above 100 |
-| `STOP_START` | the arm rests for 0.1 s or more between two movements |
+| `STOP_START` | the arm rests for 0.1 s or more between two movements (below 2% of the peak speed, at least 0.002 rad/s) |
+| `NO_MOTION` | no joint travels more than 0.002 rad (info) |
+| `TIME_JITTER` | more than 10% of the sampling steps are under 0.2x or over 3x the median |
 | `SAMPLING_GAP` | a sampling step more than 10x the median |
 | `SLOW_PROFILE` | moving time more than 3x the velocity-limit bound (info) |
 | `FEW_SAMPLES` | fewer than 20 samples |
@@ -120,7 +122,8 @@ It flags the two long rests between the moves (`STOP_START`) and an 8 s hole in 
 
 - Jerk is a third finite difference. On sampled or noisy data it is noisy, and for a trajectory with a velocity jump it depends on the sample rate: a jump is one sample wide, so the 100 Hz jerk peak of the jerky example is a property of the sampling, not of the robot. Use `--smooth` on measured data and compare numbers only between trajectories sampled at similar rates.
 - The normalized jerk of a minimum-jerk reach converges to 19 as sampling gets finer (18.3 at 201 samples, 18.8 at 1001).
-- The `SLOW_PROFILE` bound uses velocity limits only.
+- The `SLOW_PROFILE` bound uses velocity limits only. Moving time excludes rests and sampling gaps.
+- With `TIME_JITTER`, rest detection uses a 0.1 s window for its peak speed, but the reported velocities, accelerations and jerk are still computed sample by sample.
 - The "executed" example comes from MuJoCo's position actuators, not from a real arm.
 - Tip-space metrics need MuJoCo and the UR3 model; other arms are not wired up.
 

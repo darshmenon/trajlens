@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- Fixed: sensor noise on a still arm was reported as movements, jerk spikes and stops. Rest now has a 0.002 rad/s speed floor and a movement needs 0.002 rad of joint travel; a still record gets `NO_MOTION`.
+- Fixed: samples with nearly equal timestamps inflated the peak speed so that real motion counted as rest. The peak now also uses a 0.1 s window. New `TIME_JITTER` warning.
+- Fixed: `moving_time_s` and the `SLOW_PROFILE` ratio included rests.
 - Fixed: a single position jump (for example a spoofed reading) set the peak speed, so all normal motion counted as rest and `normalized_jerk` was NaN. The rest threshold now uses the peak of the 5-sample running median of speed.
 
 ## 0.2.0

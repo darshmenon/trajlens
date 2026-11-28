@@ -25,6 +25,10 @@ def grad(f, t, edge_order=1):
     return np.gradient(f, t, axis=0, edge_order=edge_order)
 
 
+REST_FLOOR = 0.002      # rad/s: slower than this is rest, however slow the rest of the trajectory is
+MIN_TRAVEL = 0.002      # rad: a piece in which no joint travels further than this is not a movement
+
+
 # ---------------------------------------------------------------- limits
 
 def parse_urdf_limits(urdf_text):
@@ -138,16 +142,33 @@ def _sustained_peak(speed, window=5):
     return float(np.median(win, axis=1).max())
 
 
-def rest_intervals(t, q, gap_factor=10.0, rest_frac=0.02, rest_min_s=0.1):
-    """(t_start, t_end) of rests: speed below rest_frac of the peak speed for at least rest_min_s, per gap-free segment."""
+def _window_peak(t, q, window_s=0.1):
+    """Peak of the mean speed (net joint displacement over time) across windows of at least window_s seconds, so that
+    samples with nearly equal timestamps do not set the scale. None if the record is shorter than one window."""
+    end = np.searchsorted(t, t + window_s)
+    ok = end < len(t)
+    if not ok.any():
+        return None
+    end = end[ok]
+    return float((np.linalg.norm(q[end] - q[ok], axis=1) / (t[end] - t[ok])).max())
+
+
+def rest_intervals(t, q, gap_factor=10.0, rest_frac=0.02, rest_min_s=0.1, rest_floor=REST_FLOOR):
+    """(t_start, t_end) of rests: speed below the threshold for at least rest_min_s, per gap-free segment.
+
+    The threshold is rest_frac of the peak speed, but never below rest_floor [rad/s], so that sensor noise on a still
+    arm counts as rest. The peak is the smaller of the running-median peak (ignores position jumps) and the
+    time-window peak (ignores timestamp jitter)."""
     segs = [(lo, hi) for lo, hi in segments(t, gap_factor) if hi - lo >= 3]
     sps = {s: np.linalg.norm(grad(q[s[0]:s[1]], t[s[0]:s[1]]), axis=1) for s in segs}
-    peak = max((_sustained_peak(sp) for sp in sps.values()), default=0.0)
-    out = []
-    if peak <= 0:
-        return out
+    peaks = []
     for (lo, hi), sp in sps.items():
-        still = sp < rest_frac * peak
+        sustained, windowed = _sustained_peak(sp), _window_peak(t[lo:hi], q[lo:hi])
+        peaks.append(sustained if windowed is None else min(sustained, windowed))
+    threshold = max(rest_frac * max(peaks, default=0.0), rest_floor)
+    out = []
+    for (lo, hi), sp in sps.items():
+        still = sp < threshold
         i = 0
         while i < len(sp):
             if still[i]:
@@ -162,7 +183,7 @@ def rest_intervals(t, q, gap_factor=10.0, rest_frac=0.02, rest_min_s=0.1):
     return out
 
 
-def movements(t, q, gap_factor=10.0, **kw):
+def movements(t, q, gap_factor=10.0, min_travel=MIN_TRAVEL, **kw):
     """Index ranges (lo, hi) of separate movements: what lies between rests and sampling gaps (rests trimmed)."""
     rests = rest_intervals(t, q, gap_factor, **kw)
     cuts = sorted(rests)
@@ -176,10 +197,10 @@ def movements(t, q, gap_factor=10.0, **kw):
                 pos = b
         if hi - pos >= 3:
             res.append((pos, hi))
-    # drop pieces that are entirely still
+    # drop pieces in which no joint travels further than sensor noise
     keep = []
     for a, b in res:
-        if np.ptp(q[a:b], axis=0).max() > 1e-6:
+        if np.ptp(q[a:b], axis=0).max() > min_travel:
             keep.append((a, b))
     return keep
 
@@ -247,8 +268,10 @@ def analyze(tr, limits=None, tip=None, gap_factor=10.0, smooth=None, jerk_limit=
     # lower bound on the duration from the velocity limits alone (ignores acceleration limits): every joint has to
     # cover its own path at no more than its velocity limit
     bounds = [joints[n]["path_length"] / joints[n]["vel_limit"] for n in names if joints[n].get("vel_limit")]
-    moving = float(sum(t[hi - 1] - t[lo] for lo, hi in segs))
     mv = movements(t, q, gap_factor)
+    # time in motion: the gap-free time without the rests; zero if nothing travels further than sensor noise
+    moving = float(sum(t[hi - 1] - t[lo] for lo, hi in segs) - sum(t[b] - t[a] for a, b in rest_intervals(t, q, gap_factor)))
+    moving = max(moving, 0.0) if mv else 0.0
     njs = [normalized_jerk(t[a:b], q[a:b], gap_factor, smooth) for a, b in mv]
     njs = [x for x in njs if np.isfinite(x)]
     nj_med = float(np.median(njs)) if njs else float("nan")
@@ -258,11 +281,11 @@ def analyze(tr, limits=None, tip=None, gap_factor=10.0, smooth=None, jerk_limit=
         path_length_rad=plen, max_speed=nz(speed) if np.isfinite(speed).any() else float("nan"),
         max_jerk_norm=float(np.nanmax(jn)) if np.isfinite(jn).any() else float("nan"),
         rms_jerk_norm=float(np.sqrt(np.nanmean(jn ** 2))) if np.isfinite(jn).any() else float("nan"),
-        normalized_jerk=nj_med, movements=len(mv), sparc=sparc(t, q, gap_factor, smooth),
+        normalized_jerk=nj_med, movements=len(mv), sparc=sparc(t, q, gap_factor, smooth) if mv else float("nan"),
         min_time_bound_s=float(max(bounds)) if bounds and max(bounds) > 0 else None,
         joints=joints,
     )
-    out["time_ratio"] = (moving / out["min_time_bound_s"]) if out["min_time_bound_s"] else None
+    out["time_ratio"] = (moving / out["min_time_bound_s"]) if mv and out["min_time_bound_s"] else None
     if tip is not None:
         tv = np.full(len(t), np.nan)
         tl = 0.0

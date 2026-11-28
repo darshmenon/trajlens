@@ -136,6 +136,60 @@ def test_rest_at_the_ends_is_not_a_stop():
     assert "STOP_START" not in codes(Trajectory(t, q * 0.4, ["a", "b"], "x", []))
 
 
+def test_noise_on_a_still_arm_is_not_motion():
+    t = np.arange(1000) * 0.1
+    q = np.random.default_rng(1).normal(0.0, 3e-5, (1000, 2))
+    tr = Trajectory(t, q, ["a", "b"], "x", [])
+    m = analyze(tr, parse_urdf_limits(URDF))
+    assert m["movements"] == 0 and m["moving_time_s"] == 0 and m["time_ratio"] is None
+    assert math.isnan(m["normalized_jerk"]) and math.isnan(m["sparc"])
+    assert [f.code for f in trajectory_findings(tr, m)] == ["NO_MOTION"]
+
+
+def test_slow_motion_above_the_floor_is_still_motion():
+    tr = minjerk(2001, T=20.0, amp=(0.2, -0.1))                # peaks near 0.02 rad/s
+    m = analyze(tr)
+    assert m["movements"] == 1 and m["moving_time_s"] > 15
+    assert "NO_MOTION" not in [f.code for f in trajectory_findings(tr, m)]
+
+
+def bursty(seed=0):
+    """A 0.5 rad/s motion with a 2 s stop, sampled evenly, but a few samples stamped almost on top of the previous one."""
+    t = np.arange(1200) * 0.02
+    s = 0.5 * np.where(t < 10, t, np.where(t < 12, 10.0, t - 2.0))
+    stamp = t.copy()
+    late = np.random.default_rng(seed).choice(np.arange(5, 1195, 8), 120, replace=False)
+    for k in late:                                             # bursts of three nearly equal stamps
+        stamp[k:k + 3] = t[k + 2] - np.array([0.0008, 0.0004, 0.0])
+    return Trajectory(stamp, np.column_stack([s, 0 * s]), ["a", "b"], "x", [])
+
+
+def test_timestamp_jitter_is_reported_and_does_not_turn_motion_into_rest():
+    tr = bursty()
+    f = trajectory_findings(tr, analyze(tr))
+    assert "TIME_JITTER" in [x.code for x in f]
+    rests = rest_intervals(tr.t, tr.q)
+    assert len(rests) == 1
+    a, b = rests[0]
+    assert tr.t[a] == pytest.approx(10.0, abs=0.1) and tr.t[b] == pytest.approx(12.0, abs=0.1)
+
+
+def test_regular_sampling_with_a_gap_has_no_jitter():
+    tr = minjerk(201)
+    keep = np.r_[0:100, 150:201]
+    cut = Trajectory(tr.t[keep], tr.q[keep], tr.names, "x", [])
+    assert "TIME_JITTER" not in [f.code for f in trajectory_findings(cut, analyze(cut))]
+
+
+def test_rests_do_not_count_as_moving_time():
+    a = minjerk(201, amp=(0.5, -0.3)).q
+    q = np.vstack([a, np.repeat(a[-1:], 3000, axis=0), a + a[-1]])
+    tr = Trajectory(np.arange(len(q)) * 0.01, q, ["a", "b"], "x", [])
+    m = analyze(tr, parse_urdf_limits(URDF))
+    assert m["duration_s"] > 33 and m["moving_time_s"] == pytest.approx(4.0, abs=0.3)
+    assert m["time_ratio"] == pytest.approx(m["moving_time_s"] / 0.5, rel=0.01)      # joint a: 1 rad at 2 rad/s
+
+
 # ------------------------------------------------------------------ tracking
 
 def test_tracking_lag_is_recovered():

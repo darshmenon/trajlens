@@ -3,7 +3,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from trajlens.metrics import movements, rest_intervals, segments
+from trajlens.metrics import MIN_TRAVEL, REST_FLOOR, movements, rest_intervals, segments
 
 ERROR, WARN, INFO = "ERROR", "WARN", "INFO"
 
@@ -18,6 +18,8 @@ HINTS = {
     "STOP_START": "the arm comes to rest and restarts inside one trajectory; remove the stop or merge the segments",
     "SAMPLING_GAP": "samples are missing for a long time; derivatives are computed on each side of the gap separately",
     "SLOW_PROFILE": "the trajectory takes much longer than the velocity limits require; raise the velocity scaling",
+    "TIME_JITTER": "sample times are irregular (arrival-time stamps, a loaded machine); velocity, acceleration and jerk are unreliable, record the sensor stamps",
+    "NO_MOTION": "no joint travels further than sensor noise; motion metrics are not meaningful",
     "FEW_SAMPLES": "very few samples; derivative-based metrics are unreliable",
     "TRACKING_ERROR": "the executed motion deviates from the plan; check controller gains, payload and contact",
     "TRACKING_LAG": "the executed motion follows the plan late; check controller latency and the trajectory start time",
@@ -55,6 +57,11 @@ class Config:
     stop_min_s: float = 0.1         # a rest this long between two movements is a STOP_START
     gap_factor: float = 10.0        # dt above this many median dts is a SAMPLING_GAP
     slow_ratio: float = 3.0         # duration / velocity-limit bound above this is SLOW_PROFILE
+    stop_speed_floor: float = REST_FLOOR   # rad/s: slower than this is at rest whatever the peak speed
+    min_travel: float = MIN_TRAVEL  # rad: less joint travel than this is not a movement
+    jitter_short: float = 0.2       # a dt below this many median dts is irregular
+    jitter_long: float = 3.0        # so is a dt above this many (up to the sampling-gap limit)
+    jitter_frac: float = 0.1        # more than this fraction of irregular dts is TIME_JITTER
     few_samples: int = 20
     acc_limit: float = None         # rad/s^2, same for all joints
     jerk_limit: float = None        # rad/s^3, same for all joints
@@ -93,6 +100,15 @@ def trajectory_findings(tr, m, cfg=Config(), limits=None):
     for (a0, a1), (b0, b1) in zip(segs[:-1], segs[1:]):
         f.append(Finding(WARN, "SAMPLING_GAP", f"no samples for {t[b0] - t[a1 - 1]:.2f}s from t={t[a1 - 1]:.2f}s "
                          f"(median step {m['median_dt_s'] * 1e3:.0f} ms)", (t[a1 - 1], t[b0])))
+    # irregular sample times (real gaps are reported above, not counted here)
+    dt = np.diff(t)
+    med = np.median(dt)
+    short = float(np.mean(dt < cfg.jitter_short * med))
+    long = float(np.mean((dt > cfg.jitter_long * med) & (dt <= cfg.gap_factor * med)))
+    if short + long > cfg.jitter_frac:
+        f.append(Finding(WARN, "TIME_JITTER", f"irregular sample times: {short:.0%} of steps are under "
+                         f"{cfg.jitter_short:g}x and {long:.0%} over {cfg.jitter_long:g}x the median {med * 1e3:.0f} ms; "
+                         "speeds and jerk are unreliable"))
     # limits
     for i, n in enumerate(names):
         jm = m["joints"][n]
@@ -118,10 +134,14 @@ def trajectory_findings(tr, m, cfg=Config(), limits=None):
             f.append(Finding(ERROR, "ACC_OVER", f"{n} reaches {jm['max_acc']:.2f} rad/s^2, limit {cfg.acc_limit:.2f}"))
         if cfg.jerk_limit and jm["max_jerk"] > cfg.jerk_limit:
             f.append(Finding(ERROR, "JERK_OVER", f"{n} reaches {jm['max_jerk']:.1f} rad/s^3, limit {cfg.jerk_limit:.1f}"))
-    mv_ranges = movements(t, q, cfg.gap_factor, rest_frac=cfg.stop_speed_frac, rest_min_s=cfg.stop_min_s)
+    rest_kw = dict(rest_frac=cfg.stop_speed_frac, rest_min_s=cfg.stop_min_s, rest_floor=cfg.stop_speed_floor)
+    mv_ranges = movements(t, q, cfg.gap_factor, min_travel=cfg.min_travel, **rest_kw)
+    moves = np.ptp(q, axis=0).max() > cfg.min_travel
+    if not moves:
+        f.append(Finding(INFO, "NO_MOTION", f"no joint travels more than {cfg.min_travel:g} rad"))
     # jerk spikes: peaks far above the rms jerk (a smooth profile peaks at 2 to 3 times rms)
     jn = arr["jerk_norm"]
-    if np.isfinite(jn).any() and m["rms_jerk_norm"] > 0:
+    if moves and np.isfinite(jn).any() and m["rms_jerk_norm"] > 0:
         thr = cfg.spike_ratio * m["rms_jerk_norm"]
         spikes = _regions(np.nan_to_num(jn, nan=0.0) > thr, t, merge=3 * m["median_dt_s"])
         if spikes:
@@ -136,7 +156,7 @@ def trajectory_findings(tr, m, cfg=Config(), limits=None):
     if np.isfinite(nj) and nj > cfg.rough_nj:
         f.append(Finding(WARN, "ROUGH", f"normalized jerk {nj:.0f} (minimum-jerk reaching is about 19)"))
     # rests between two movements (rests at the very start or end are not a problem)
-    for a0, b0 in rest_intervals(t, q, cfg.gap_factor, cfg.stop_speed_frac, cfg.stop_min_s):
+    for a0, b0 in rest_intervals(t, q, cfg.gap_factor, **rest_kw):
         if any(x < a0 for x, _ in mv_ranges) and any(y > b0 for _, y in mv_ranges):
             f.append(Finding(WARN, "STOP_START", f"at rest for {t[b0] - t[a0]:.2f}s from t={t[a0]:.2f}s between two movements",
                              (t[a0], t[b0])))
