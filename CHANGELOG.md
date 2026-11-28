@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Fixed: a single position jump (for example a spoofed reading) set the peak speed, so all normal motion counted as rest and `normalized_jerk` was NaN. The rest threshold now uses the peak of the 5-sample running median of speed.
 
 ## 0.2.0
 - Optional C++ core (`trajlens._fast`, built by `pip install .` when a compiler is present; pybind11 is a build requirement): the non-uniform finite-difference gradient behind velocity, acceleration, jerk and speed. On a 500,000 sample, 6 joint recording, `derivatives` took 0.69 s instead of 1.59 s (2.3x) and a full `analyze` 5.3 s instead of 8.0 s (1.5x). The rest is the zero-padded FFT in `sparc`, which numpy already runs in C, so it was left alone. `TRAJLENS_NO_CPP=1` forces numpy; results match to 1e-8.

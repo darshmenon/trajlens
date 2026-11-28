@@ -129,11 +129,20 @@ def normalized_jerk(t, q, gap_factor=10.0, smooth=None):
     return math.sqrt(0.5 * integral * total_t ** 5 / total_l ** 2)
 
 
+def _sustained_peak(speed, window=5):
+    """Peak of the running median of speed, so that a position jump (one or two samples) does not set the scale."""
+    if len(speed) < window:
+        return float(speed.max())
+    pad = window // 2
+    win = np.lib.stride_tricks.sliding_window_view(np.pad(speed, pad, mode="edge"), window)
+    return float(np.median(win, axis=1).max())
+
+
 def rest_intervals(t, q, gap_factor=10.0, rest_frac=0.02, rest_min_s=0.1):
     """(t_start, t_end) of rests: speed below rest_frac of the peak speed for at least rest_min_s, per gap-free segment."""
     segs = [(lo, hi) for lo, hi in segments(t, gap_factor) if hi - lo >= 3]
     sps = {s: np.linalg.norm(grad(q[s[0]:s[1]], t[s[0]:s[1]]), axis=1) for s in segs}
-    peak = max((sp.max() for sp in sps.values()), default=0.0)
+    peak = max((_sustained_peak(sp) for sp in sps.values()), default=0.0)
     out = []
     if peak <= 0:
         return out

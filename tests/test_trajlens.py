@@ -8,7 +8,7 @@ from trajlens import __version__
 from trajlens.cli import main
 from trajlens.findings import Config, trajectory_findings
 from trajlens.io import Trajectory, TrajError, load
-from trajlens.metrics import analyze, derivatives, movements, parse_urdf_limits
+from trajlens.metrics import analyze, derivatives, movements, parse_urdf_limits, rest_intervals
 from trajlens.track import track
 
 URDF = """<robot name="r">
@@ -107,6 +107,15 @@ def test_limit_findings():
 
 def test_velocity_over():
     assert "VEL_OVER" in codes(minjerk(T=0.5, amp=(0.9, 0.1)))
+
+
+def test_position_jump_does_not_turn_the_motion_into_a_rest():
+    t = np.linspace(0.0, 16.0, 801)
+    q = np.column_stack([np.sin(2 * math.pi * t / 8.0), 0.5 * np.cos(2 * math.pi * t / 8.0)])
+    q[300:400, 0] += 7.0                                    # a spoofed reading: jump out and back
+    m = analyze(Trajectory(t, q, ["a", "b"]))
+    assert math.isfinite(m["normalized_jerk"])
+    assert rest_intervals(t, q) == []
 
 
 def test_jerk_spike_and_stop_start():
