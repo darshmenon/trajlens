@@ -202,7 +202,7 @@ def load_bag(path, topic=None, **kw):
     if topic is None or topic not in types:
         raise TrajError(f"{path}: no JointState or JointTrajectory topic; topics: {sorted(types)} (use --topic)")
     msg_type = get_message(types[topic])
-    pts, names, t0 = [], None, None
+    pts, names = [], None
     while reader.has_next():
         tp, data, stamp = reader.read_next()
         if tp != topic:
