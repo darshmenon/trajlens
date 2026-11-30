@@ -26,7 +26,7 @@ def tip_positions(tr, xml=None, site="attachment_site", tool_length=0.0):
     try:
         import mujoco
     except ImportError:
-        raise TrajError("tip-space metrics need mujoco (pip install trajlens[fk])")
+        raise TrajError("tip-space metrics need mujoco (pip install \"trajlens[fk] @ git+https://github.com/darshmenon/trajlens\")")
     model = mujoco.MjModel.from_xml_path(find_model(xml))
     data = mujoco.MjData(model)
     sid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, site)

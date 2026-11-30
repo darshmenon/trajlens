@@ -11,16 +11,29 @@ from trajlens.metrics import analyze, parse_urdf_limits
 
 def _common(p):
     p.add_argument("--joints", help="comma separated joint names to keep")
-    p.add_argument("--cols", help="comma separated CSV columns to use as joints")
+    p.add_argument("--cols", help="name the CSV time column, as t=<header> (pick joint columns with --joints)")
     p.add_argument("--rate", type=float, help="sample rate in Hz when the CSV has no time column")
     p.add_argument("--topic", help="rosbag2 topic (joint_states or a trajectory topic)")
     p.add_argument("--t0", type=float, help="ignore samples before this time")
     p.add_argument("--t1", type=float, help="ignore samples after this time")
 
 
+def _cols(spec):
+    """--cols as the loader's mapping: {"t": header}. Entries without '=' select nothing and are skipped."""
+    out = {}
+    for part in (spec or "").split(","):
+        key, eq, header = (x.strip() for x in part.partition("="))
+        if not eq and key != "t":
+            continue
+        if key != "t" or not header or key in out:
+            raise TrajError(f"bad --cols entry '{part.strip()}': expected one t=<header>, naming the CSV time column")
+        out[key] = header
+    return out
+
+
 def _load(path, a):
     sp = lambda s: [x.strip() for x in s.split(",")] if s else None
-    return load(path, cols=sp(a.cols), joints=sp(a.joints), rate=a.rate, topic=a.topic, t0=a.t0, t1=a.t1)
+    return load(path, cols=_cols(a.cols), joints=sp(a.joints), rate=a.rate, topic=a.topic, t0=a.t0, t1=a.t1)
 
 
 def _cfg(a):
@@ -133,7 +146,7 @@ def cmd_compare(a):
 
 def cmd_track(a):
     from trajlens.track import track
-    plan, ex = _load(a.planned, a), load(a.executed, joints=None, rate=a.rate, topic=a.topic)
+    plan, ex = _load(a.planned, a), load(a.executed, cols=_cols(a.cols), joints=None, rate=a.rate, topic=a.topic)
     m, f, al = track(plan, ex, max_lag=a.max_lag, err_warn=a.err_warn, final_warn=a.final_warn)
     print(f"tracking {a.executed} against {a.planned} ({len(m['matched_joints'])} joints)")
     print(f"  lag {m['lag_s'] * 1e3:+.0f} ms, rms error {m['rms_error']:.4f} rad ({m['rms_error_after_lag']:.4f} after removing the lag), "

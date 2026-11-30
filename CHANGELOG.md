@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- Fixed: `--cols t=<header>`, which the "no time column" error suggests, had no effect, and `--cols t` crashed with a `TypeError`. It now names the time column in `analyze`, `compare` and `track` (both files); a malformed value is a one-line error with exit code 2.
+- Fixed: the missing-mujoco error suggested installing `trajlens[fk]` from PyPI, where that name is an unrelated project. It now gives the GitHub install.
 - Fixed: sensor noise on a still arm was reported as movements, jerk spikes and stops. Rest now has a 0.002 rad/s speed floor and a movement needs 0.002 rad of joint travel; a still record gets `NO_MOTION`.
 - Fixed: samples with nearly equal timestamps inflated the peak speed so that real motion counted as rest. The peak now also uses a 0.1 s window. New `TIME_JITTER` warning.
 - Fixed: `moving_time_s` and the `SLOW_PROFILE` ratio included rests.

@@ -301,6 +301,46 @@ def test_cli_errors_and_version(tmp_path, capsys):
     assert __version__ in capsys.readouterr().out
 
 
+def custom_time_csv(path):
+    path.write_text("clk,a,b\n" + "".join(f"{i / 10},{i / 100},{i / 50}\n" for i in range(20)))
+    return str(path)
+
+
+def test_cli_cols_names_the_time_column(tmp_path):
+    p = custom_time_csv(tmp_path / "a.csv")
+    assert main(["analyze", p, "--cols", " t = clk ", "--json", str(tmp_path / "m.json")]) == 0
+    out = json.loads((tmp_path / "m.json").read_text())
+    assert list(out["joints"]) == ["a", "b"] and out["duration_s"] == pytest.approx(1.9)
+    assert main(["compare", p, p, "--cols", "t=clk"]) == 0
+    assert main(["track", p, p, "--cols", "t=clk"]) == 0
+
+
+@pytest.mark.parametrize("spec", ["t", "t=", "=clk", "time=clk", "t=clk,t=a"])
+def test_cli_cols_malformed_value_is_a_clear_error(tmp_path, capsys, spec):
+    p = custom_time_csv(tmp_path / "a.csv")
+    assert main(["analyze", p, "--rate", "10", "--cols", spec]) == 2
+    err = capsys.readouterr().err
+    assert "--cols" in err and "t=<header>" in err
+
+
+def test_cli_cols_unknown_header_and_plain_names(tmp_path, capsys):
+    p = custom_time_csv(tmp_path / "a.csv")
+    assert main(["analyze", p, "--cols", "t=nope"]) == 2
+    assert "time column 'nope' not found" in capsys.readouterr().err
+    # entries without '=' are still accepted and do not select anything
+    assert main(["analyze", p, "--cols", "t=clk,a", "--json", str(tmp_path / "m.json")]) == 0
+    assert list(json.loads((tmp_path / "m.json").read_text())["joints"]) == ["a", "b"]
+
+
+def test_missing_mujoco_error_points_to_the_github_install(monkeypatch):
+    import sys
+    from trajlens.fk import tip_positions
+    monkeypatch.setitem(sys.modules, "mujoco", None)
+    with pytest.raises(TrajError) as e:
+        tip_positions(minjerk())
+    assert 'pip install "trajlens[fk] @ git+https://github.com/darshmenon/trajlens"' in str(e.value)
+
+
 # ------------------------------------------------------------------ optional forward kinematics
 
 def test_tip_metrics_with_mujoco():
