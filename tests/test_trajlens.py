@@ -378,3 +378,55 @@ def test_rosbag2_joint_states(tmp_path):
     del w                                            # close and flush the bag before reading it
     tr = load(str(tmp_path / "bag"))
     assert tr.names == ["a", "b"] and tr.q.shape == (60, 2) and tr.t[-1] - tr.t[0] == pytest.approx(1.18)
+
+
+# ---- loader and JSON robustness
+
+def _csv(tmp_path, text, name="a.csv", enc="utf-8"):
+    p = tmp_path / name
+    p.write_bytes(text.encode(enc))
+    return str(p)
+
+
+def test_csv_with_utf8_bom_and_blank_lines(tmp_path):
+    from trajlens.io import load
+    tr = load(_csv(tmp_path, "t,j1\n0,1\n\n  , \n1,2\n2,3\n", enc="utf-8-sig"))
+    assert list(tr.t) == [0.0, 1.0, 2.0] and tr.names == ["j1"]
+
+
+def test_json_with_utf8_bom(tmp_path):
+    from trajlens.io import load
+    tr = load(_csv(tmp_path, '{"t":[0,1,2],"q":[[0],[1],[2]]}', "a.json", "utf-8-sig"))
+    assert len(tr.t) == 3
+
+
+def test_json_scalar_or_non_object_lines_are_trajerrors(tmp_path):
+    from trajlens.io import TrajError, load
+    for name, text in (("n.json", "5"), ("l.json", "[1,2]"), ("n.jsonl", "[1,2]\n[3]\n")):
+        with pytest.raises(TrajError):
+            load(_csv(tmp_path, text, name))
+
+
+@pytest.mark.parametrize("rate", [0.0, -5.0, float("nan"), float("inf")])
+def test_bad_rate_is_a_trajerror(tmp_path, rate):
+    from trajlens.io import TrajError, load
+    with pytest.raises(TrajError, match="--rate"):
+        load(_csv(tmp_path, "j1\n0\n1\n2\n3\n"), rate=rate)
+
+
+def test_json_output_is_strict_for_a_still_trajectory(tmp_path):
+    from trajlens.cli import main
+    rows = "\n".join(f"{i * 0.01},0,0" for i in range(50))
+    src = _csv(tmp_path, "t,j1,j2\n" + rows + "\n")
+    out = tmp_path / "o.json"
+    assert main(["analyze", src, "--json", str(out)]) == 0
+
+    def no_const(c):
+        raise AssertionError("non-strict JSON constant " + c)
+    json.loads(out.read_text(), parse_constant=no_const)
+
+
+def test_urdf_limits_ignore_non_numeric_attributes():
+    urdf = ('<robot><joint name="a" type="revolute"><limit lower="${-pi}" upper="1" velocity="2" effort=""/></joint></robot>')
+    lim = parse_urdf_limits(urdf)["a"]
+    assert lim["lower"] is None and lim["upper"] == 1.0 and lim["velocity"] == 2.0 and lim["effort"] is None

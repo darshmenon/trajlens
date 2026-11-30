@@ -44,8 +44,11 @@ def parse_urdf_limits(urdf_text):
             continue
 
         def g(k):
-            v = lim.get(k)
-            return float(v) if v not in (None, "") else None
+            try:
+                v = float(lim.get(k))
+            except (TypeError, ValueError):
+                return None          # missing, or not a number (e.g. an unexpanded xacro ${...})
+            return v if math.isfinite(v) else None
         out[j.get("name")] = dict(lower=g("lower"), upper=g("upper"), velocity=g("velocity"), effort=g("effort"),
                                   continuous=j.get("type") == "continuous")
     return out

@@ -1,7 +1,10 @@
 """Command line: trajlens analyze | compare | track."""
 import argparse
 import json
+import math
 import sys
+
+import numpy as np
 
 from trajlens import __version__
 from trajlens.findings import Config, trajectory_findings, worst_level
@@ -67,6 +70,22 @@ def _jsonable(m):
     return {k: v for k, v in m.items() if k != "_arrays"}
 
 
+def _finite(o):
+    """Replace NaN and inf by None so that the output is strict JSON."""
+    if isinstance(o, dict):
+        return {k: _finite(v) for k, v in o.items()}
+    if isinstance(o, (list, tuple)):
+        return [_finite(v) for v in o]
+    if isinstance(o, (float, np.floating)) and not math.isfinite(o):
+        return None
+    return o
+
+
+def _write_json(obj, path):
+    with open(path, "w") as f:
+        json.dump(_finite(obj), f, indent=2, allow_nan=False)
+
+
 def _fmt(x, f="{:.3f}", unit=""):
     return "n/a" if x is None or x != x else f.format(x) + unit
 
@@ -106,7 +125,7 @@ def cmd_analyze(a):
         out = _jsonable(m)
         out["findings"] = [x.to_dict() for x in f]
         out["source"] = a.file
-        json.dump(out, open(a.json, "w"), indent=2)
+        _write_json(out, a.json)
         print(f"wrote {a.json}")
     return 1 if a.strict and worst_level(f) in ("ERROR", "WARN") else 0
 
@@ -139,7 +158,7 @@ def cmd_compare(a):
         plot_compare([(p, tr, m) for p, tr, m, _ in items], a.out)
         print(f"wrote {a.out}")
     if a.json:
-        json.dump({p: dict(_jsonable(m), findings=[x.to_dict() for x in f]) for p, _, m, f in items}, open(a.json, "w"), indent=2)
+        _write_json({p: dict(_jsonable(m), findings=[x.to_dict() for x in f]) for p, _, m, f in items}, a.json)
         print(f"wrote {a.json}")
     return 0
 
@@ -162,7 +181,7 @@ def cmd_track(a):
         plot_track(al, m, f, a.out)
         print(f"wrote {a.out}")
     if a.json:
-        json.dump(dict(m, findings=[x.to_dict() for x in f]), open(a.json, "w"), indent=2)
+        _write_json(dict(m, findings=[x.to_dict() for x in f]), a.json)
         print(f"wrote {a.json}")
     return 0
 
@@ -216,6 +235,9 @@ def main(argv=None):
         return 2
     except BrokenPipeError:
         return 0
+    except OSError as e:
+        print(f"trajlens: {e}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":

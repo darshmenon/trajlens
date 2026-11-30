@@ -1,6 +1,7 @@
 """Loading joint trajectories from CSV, JSON, JSON lines and (optionally) rosbag2."""
 import csv
 import json
+import math
 import os
 import sys
 from dataclasses import dataclass, field
@@ -61,9 +62,11 @@ def _is_time(name):
 
 def load_csv(path, cols=None, joints=None, rate=None, **kw):
     cols = cols or {}
+    if rate is not None and not (math.isfinite(rate) and rate > 0):
+        raise TrajError(f"--rate must be a positive number of Hz, got {rate}")
     try:
-        with open(path, newline="") as f:
-            rows = [r for r in csv.reader(f) if r]
+        with open(path, newline="", encoding="utf-8-sig") as f:
+            rows = [r for r in csv.reader(f) if any(c.strip() for c in r)]
     except FileNotFoundError:
         raise TrajError(f"{path}: file not found") from None
     except IsADirectoryError:
@@ -134,7 +137,8 @@ def _from_points(points, names, path, **kw):
 
 def load_json(path, **kw):
     try:
-        text = open(path).read()
+        with open(path, encoding="utf-8-sig") as f:
+            text = f.read()
     except FileNotFoundError:
         raise TrajError(f"{path}: file not found") from None
     except (IsADirectoryError, PermissionError, UnicodeDecodeError) as e:
@@ -151,13 +155,19 @@ def load_json(path, **kw):
                 d = json.loads(line)
             except json.JSONDecodeError:
                 raise TrajError(f"{path}: line {ln} is not JSON") from None
+            if not isinstance(d, dict):
+                raise TrajError(f"{path}: line {ln} is not a JSON object")
             if d.get("type", "joints") == "joints" and ("pos" in d or "positions" in d):
                 pts.append(d)
         if not pts:
             raise TrajError(f"{path}: no joint samples found (expected JSON, or JSON lines with 'pos' dicts)")
         return _from_points(pts, None, path, **kw)
     if isinstance(obj, list):
+        if not all(isinstance(p, dict) for p in obj):
+            raise TrajError(f"{path}: expected a list of point objects")
         return _from_points(obj, None, path, **kw)
+    if not isinstance(obj, dict):
+        raise TrajError(f"{path}: JSON needs 'points' (joint_trajectory), or 't' and 'q'")
     if "points" in obj:
         return _from_points(obj["points"], obj.get("joint_names"), path, **kw)
     if "t" in obj and "q" in obj:
