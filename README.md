@@ -1,22 +1,38 @@
 # trajlens
 
-Quality analysis for robot arm joint trajectories, planned or executed. Give it a CSV, a `joint_trajectory` JSON, a recording or a rosbag2, and it tells you how fast, how smooth and how close to the limits the motion is, and where it goes wrong.
+**Use it when** you want to know whether your robot arm's motion is smooth and within limits, for a planned path or a recorded one.
+
+**What it does:** reads a trajectory (joint angles over time: CSV, JSON, a recording or a rosbag2) and reports sudden jerks (abrupt changes of acceleration), speed or acceleration violations and slow motion, and says where they happen. No robot needed.
+
+**What you get back** (excerpt):
 
 ```
-$ trajlens analyze ur3_jerky.csv --urdf ur3_limits.urdf --fk --out report.png
 ur3_jerky.csv: 301 samples, 3.00s, median step 10.0 ms
   path length 2.276 rad, max joint speed 0.817 rad/s
   normalized jerk 1864.3 (min-jerk reaching = 19), SPARC -2.32
-  tip path 0.480 m, tip max speed 0.177 m/s
   ...
   WARN  [JERK_SPIKE] 1 jerk spike(s), worst 2435 rad/s^3 at t=1.49s (11x the rms jerk)
   WARN  [ROUGH] normalized jerk 1864 (minimum-jerk reaching is about 19)
 ```
 
-## Install
+Normalized jerk and SPARC are smoothness scores, explained under [What it measures](#what-it-measures).
+
+**First command** (Python 3.10+; install from GitHub, see [Install](#install)):
 
 ```bash
-pip install .            # numpy and matplotlib
+git clone https://github.com/darshmenon/trajlens && cd trajlens
+pip install .
+trajlens analyze examples/data/ur3_jerky.csv --urdf examples/ur3_limits.urdf
+```
+
+## Install
+
+Install from GitHub. **Do not `pip install trajlens`:** the package of that name on PyPI is an unrelated project.
+
+```bash
+pip install git+https://github.com/darshmenon/trajlens      # numpy and matplotlib
+# or from a clone:
+pip install .
 pip install ".[fk]"      # adds mujoco for tip-space metrics
 ```
 
@@ -41,12 +57,12 @@ Inputs are picked by extension:
 
 | Input | Notes |
 |---|---|
-| CSV | a `t` (or `time`) column plus one column per joint; without a time column pass `--rate` |
+| CSV | a time column named `t`, `time`, `stamp`, `timestamp`, `sec`, `time_s` or `time_from_start` plus one column per joint; name a differently called time column with `--cols t=<header>`, or without a time column pass `--rate` |
 | JSON | `trajectory_msgs/JointTrajectory` as JSON (`joint_names`, `points`), `{"t": [...], "q": {...}}`, or a list of points |
 | JSON lines | the [armdoc](https://github.com/darshmenon/armdoc) recording format (`{"type": "joints", "t": ..., "pos": {...}}`) |
 | rosbag2 | `JointState` or `JointTrajectory` topics, only when `rosbag2_py` imports (source a ROS 2 install); otherwise trajlens says so and carries on with the other formats |
 
-`--joints`, `--cols`, `--t0`, `--t1` and `--topic` select what to read. `trajlens analyze --strict` exits 1 on a warning or error, so it can gate a CI job.
+Every other CSV column is treated as a joint unless you name the joints with `--joints a,b,c`. `--t0`, `--t1` and `--topic` also select what to read. `trajlens analyze --strict` exits 1 on a warning or error, so it can gate a CI job.
 
 ## What it measures
 
@@ -120,6 +136,8 @@ It flags the two long rests between the moves (`STOP_START`) and an 8 s hole in 
 
 ## Limits of the method
 
+- **Periodic motion such as a walking gait is not what this is built for.** `track` can match the wrong cycle: on a simulated quadruped walk with a 400 ms gait cycle, the default `--max-lag 1` reported lags of 870 and 455 ms, and `--max-lag 0.2` gave 70 and 55 ms. Set `--max-lag` below one cycle. One lag is fitted for all joints, the final-pose check means nothing for a gait, and `ROUGH` (normalized jerk about 57000 to 59000 there) is a false alarm.
+- **Normalized jerk, and so `ROUGH`, depends on length.** It grows with the length of a movement. Three whole multi-phase demonstration episodes recorded at 5 Hz scored 1361, 2508 and 233249, the last being the 202 s episode, all flagged `ROUGH`. Compare it only between movements of similar length and sampling rate.
 - Jerk is a third finite difference. On sampled or noisy data it is noisy, and for a trajectory with a velocity jump it depends on the sample rate: a jump is one sample wide, so the 100 Hz jerk peak of the jerky example is a property of the sampling, not of the robot. Use `--smooth` on measured data and compare numbers only between trajectories sampled at similar rates.
 - The normalized jerk of a minimum-jerk reach converges to 19 as sampling gets finer (18.3 at 201 samples, 18.8 at 1001).
 - The `SLOW_PROFILE` bound uses velocity limits only. Moving time excludes rests and sampling gaps.
