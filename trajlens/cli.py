@@ -164,14 +164,24 @@ def cmd_compare(a):
 
 
 def cmd_track(a):
-    from trajlens.track import track
+    from trajlens.track import track, track_periodic
     plan, ex = _load(a.planned, a), load(a.executed, cols=_cols(a.cols), joints=None, rate=a.rate, topic=a.topic)
-    m, f, al = track(plan, ex, max_lag=a.max_lag, err_warn=a.err_warn, final_warn=a.final_warn)
-    print(f"tracking {a.executed} against {a.planned} ({len(m['matched_joints'])} joints)")
-    print(f"  lag {m['lag_s'] * 1e3:+.0f} ms, rms error {m['rms_error']:.4f} rad ({m['rms_error_after_lag']:.4f} after removing the lag), "
-          f"max {m['max_error']:.4f} rad, final {m['final_error']:.4f} rad")
-    for n, j in m["joints"].items():
-        print(f"  {n:<22} rms {j['rms_error']:.4f}  max {j['max_error']:.4f}")
+    if a.periodic or a.period:
+        m, f, al = track_periodic(plan, ex, period=a.period, err_warn=a.err_warn)
+        print(f"tracking {a.executed} against {a.planned} ({len(m['matched_joints'])} joints, periodic)")
+        print(f"  period {m['period_s']:.3f} s, {m['cycles']} cycles; median lag {m['lag_s'] * 1e3:+.0f} ms "
+              f"(range {m['lag_min_s'] * 1e3:+.0f} to {m['lag_max_s'] * 1e3:+.0f}), rms error {m['rms_error']:.4f} rad "
+              f"({m['rms_error_after_lag']:.4f} after per-joint lag)"
+              + (f", error drift {m['error_drift']:.2f}x" if m["error_drift"] is not None else ""))
+        for n, j in m["joints"].items():
+            print(f"  {n:<22} lag {j['lag_s'] * 1e3:+4.0f} ms  rms {j['rms_error']:.4f}  after lag {j['rms_error_after_lag']:.4f}")
+    else:
+        m, f, al = track(plan, ex, max_lag=a.max_lag, err_warn=a.err_warn, final_warn=a.final_warn)
+        print(f"tracking {a.executed} against {a.planned} ({len(m['matched_joints'])} joints)")
+        print(f"  lag {m['lag_s'] * 1e3:+.0f} ms, rms error {m['rms_error']:.4f} rad ({m['rms_error_after_lag']:.4f} after removing the lag), "
+              f"max {m['max_error']:.4f} rad, final {m['final_error']:.4f} rad")
+        for n, j in m["joints"].items():
+            print(f"  {n:<22} rms {j['rms_error']:.4f}  max {j['max_error']:.4f}")
     for x in f:
         print(f"  {x}")
     if not f:
@@ -218,6 +228,9 @@ def build_parser():
     p.add_argument("executed")
     _common(p)
     p.add_argument("--max-lag", type=float, default=1.0, dest="max_lag")
+    p.add_argument("--periodic", action="store_true",
+                   help="periodic motion such as a gait: per-joint lag inside +-period/2, per-cycle error, no final-pose check")
+    p.add_argument("--period", type=float, help="cycle length [s] for --periodic (estimated from the plan when omitted)")
     p.add_argument("--err-warn", type=float, default=0.05, dest="err_warn", help="max error that raises TRACKING_ERROR [rad]")
     p.add_argument("--final-warn", type=float, default=0.01, dest="final_warn")
     p.add_argument("--out")

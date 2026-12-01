@@ -430,3 +430,52 @@ def test_urdf_limits_ignore_non_numeric_attributes():
     urdf = ('<robot><joint name="a" type="revolute"><limit lower="${-pi}" upper="1" velocity="2" effort=""/></joint></robot>')
     lim = parse_urdf_limits(urdf)["a"]
     assert lim["lower"] is None and lim["upper"] == 1.0 and lim["velocity"] == 2.0 and lim["effort"] is None
+
+
+# ------------------------------------------------------------------ periodic tracking
+
+def _gait(n=1200, dt=0.005, period=0.4, delay=0.0, noise=0.0, grow=0.0, seed=0):
+    t = np.arange(n) * dt
+    rng = np.random.default_rng(seed)
+    ph = 2 * math.pi * (t - delay) / period
+    q = np.column_stack([0.4 * np.sin(ph), 0.3 * np.sin(ph + 1.0), 0.5 * np.sin(2 * ph)])
+    q = q + rng.normal(0, noise, q.shape) + grow * (t[:, None] / t[-1]) * np.sin(7 * ph)[:, None]
+    return Trajectory(t, q, ["a", "b", "c"], "synthetic", [])
+
+
+def test_estimate_period():
+    from trajlens.track import estimate_period
+    tr = _gait()
+    assert estimate_period(tr.t, tr.q) == pytest.approx(0.4, abs=0.01)
+
+
+def test_track_periodic_recovers_delay_without_aliasing():
+    from trajlens.track import track_periodic
+    plan, ex = _gait(), _gait(delay=0.08)
+    m, f, _ = track_periodic(plan, ex)
+    assert m["period_s"] == pytest.approx(0.4, abs=0.01)
+    assert m["lag_s"] == pytest.approx(0.08, abs=0.006)
+    assert m["rms_error_after_lag"] < 0.02
+    assert m["cycles"] >= 10
+    assert not any(x.code == "TRACKING_FINAL" for x in f)
+    assert any(x.code == "TRACKING_LAG" for x in f)
+    # the plain mode would be free to pick a whole-cycle shift; the periodic search never leaves +-period/2
+    assert abs(m["lag_max_s"]) < 0.2 and abs(m["lag_min_s"]) < 0.2
+
+
+def test_track_periodic_flags_growing_error():
+    from trajlens.track import track_periodic
+    plan, ex = _gait(), _gait(grow=0.3)
+    m, f, _ = track_periodic(plan, ex)
+    assert m["error_drift"] > 1.5
+    assert any(x.code == "GAIT_DEGRADES" for x in f)
+
+
+def test_track_periodic_needs_a_period():
+    from trajlens.track import track_periodic
+    t = np.linspace(0, 2, 401)
+    plan = Trajectory(t, np.outer(t, [1.0, 2.0]), ["a", "b"], "synthetic", [])
+    with pytest.raises(TrajError):
+        track_periodic(plan, plan)
+    with pytest.raises(TrajError):
+        track_periodic(plan, plan, period=-1.0)

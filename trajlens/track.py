@@ -93,3 +93,125 @@ def track(plan, ex, max_lag=1.0, lag_warn=0.05, err_warn=0.05, final_warn=0.01):
     if m["executed_coverage"] < 0.95:
         findings.append(Finding(WARN, "EXEC_ENDS_EARLY", f"executed record covers {m['executed_coverage']:.0%} of the planned time"))
     return m, findings, dict(t=grid, plan=P, ex=E, names=names, covered=covered, err=E - P)
+
+
+def estimate_period(t, q, min_period=0.1, max_fraction=0.5):
+    """Dominant period [s] of a periodic multi-joint signal, from the autocorrelation of the joint-summed signal.
+
+    Returns None when no clear periodicity is found (first autocorrelation peak below 0.3).
+    """
+    dt = float(np.median(np.diff(t)))
+    if dt <= 0:
+        return None
+    x = q - q.mean(axis=0)
+    n = len(x)
+    f = np.fft.rfft(x, n=2 * n, axis=0)
+    ac = np.fft.irfft(f * np.conj(f), axis=0)[:n].sum(axis=1)
+    if ac[0] <= 0:
+        return None
+    ac = ac / ac[0]
+    last = int(max_fraction * n)
+    k = int(np.argmax(ac < 0))                      # first zero crossing: skip the main lobe
+    if ac[0] > 0 and not (ac < 0).any():
+        return None
+    k0 = max(k, int(round(min_period / dt)))
+    if k0 >= last:
+        return None
+    seg = ac[k0:last]
+    j = int(np.argmax(seg))
+    if seg[j] < 0.3:
+        return None
+    return float((k0 + j) * dt)
+
+
+def track_periodic(plan, ex, period=None, lag_warn=0.05, err_warn=0.05, drift_warn=1.5):
+    """Tracking for periodic motion such as a gait, where one end-to-end lag and a final-pose error mean nothing.
+
+    The lag is searched per joint inside +-period/2 (a larger shift is the same motion one cycle off, so it is
+    not a lag), the error is reported after removing that lag, and the error is followed cycle by cycle.
+    Returns (metrics dict, findings, aligned arrays), like track().
+    """
+    ip, ie, names, by_order = match_joints(plan, ex)
+    findings = []
+    if by_order:
+        findings.append(Finding(INFO, "NO_JOINT_MATCH", "planned and executed share no joint names; matched by column order"))
+    grid = plan.t
+    P = plan.q[:, ip]
+    Eq = ex.q[:, ie]
+    covered = (grid >= ex.t[0]) & (grid <= ex.t[-1])
+    if covered.sum() < 3:
+        raise TrajError("executed trajectory covers (almost) none of the planned time span")
+    est = None
+    if period is None:
+        est = estimate_period(grid[covered], P[covered])
+        if est is None:
+            raise TrajError("no clear period found in the planned trajectory; pass --period SECONDS")
+        period = est
+    if period <= 0:
+        raise TrajError("--period must be positive")
+    dt = float(np.median(np.diff(grid)))
+    half = max(period / 2.0 - dt, dt)
+    step = max(dt / 2.0, 1e-4)
+    E = _resample(ex.t, Eq, grid)
+    err0 = (E - P)[covered]
+    lags, rms_after, joints = [], [], {}
+    for k, n in enumerate(names):
+        s = estimate_lag(grid[covered], P[covered][:, k:k + 1], Eq[:, k:k + 1], max_lag=half, step=step, et=ex.t)
+        tt = grid[covered] + s
+        ok = (tt >= ex.t[0]) & (tt <= ex.t[-1])
+        after = np.interp(tt[ok], ex.t, Eq[:, k]) - P[covered][ok, k]
+        r = float(np.sqrt(np.mean(after ** 2))) if len(after) else float("nan")
+        lags.append(s)
+        rms_after.append(r)
+        joints[n] = dict(lag_s=float(s), rms_error=float(np.sqrt(np.mean(err0[:, k] ** 2))), rms_error_after_lag=r,
+                         max_error=float(np.max(np.abs(err0[:, k]))))
+    lags = np.array(lags)
+    # cycle by cycle error, each joint shifted by its own lag
+    tg = grid[covered]
+    n_cyc = int((tg[-1] - tg[0]) // period)
+    cyc = []
+    for c in range(n_cyc):
+        a, b = tg[0] + c * period, tg[0] + (c + 1) * period
+        sel = (tg >= a) & (tg < b)
+        e2 = []
+        for k in range(len(names)):
+            tt = tg[sel] + lags[k]
+            ok = (tt >= ex.t[0]) & (tt <= ex.t[-1])
+            if ok.any():
+                e2.append((np.interp(tt[ok], ex.t, Eq[:, k]) - P[covered][sel][ok, k]) ** 2)
+        if e2:
+            cyc.append(float(np.sqrt(np.mean(np.concatenate(e2)))))
+    drift = None
+    if len(cyc) >= 6:
+        third = len(cyc) // 3
+        first, last = float(np.mean(cyc[:third])), float(np.mean(cyc[-third:]))
+        drift = last / first if first > 1e-12 else float("nan")
+    m = dict(
+        periodic=True, period_s=float(period), period_estimated=est is not None,
+        lag_s=float(np.median(lags)), lag_min_s=float(lags.min()), lag_max_s=float(lags.max()),
+        rms_error=float(np.sqrt(np.mean(err0 ** 2))), max_error=float(np.max(np.abs(err0))),
+        rms_error_after_lag=float(np.sqrt(np.mean(np.square(rms_after)))),
+        cycles=len(cyc), cycle_rms=cyc, error_drift=drift,
+        planned_duration_s=float(plan.t[-1] - plan.t[0]), executed_duration_s=float(ex.t[-1] - ex.t[0]),
+        executed_coverage=float(min(1.0, (min(ex.t[-1], plan.t[-1]) - max(ex.t[0], plan.t[0])) / (plan.t[-1] - plan.t[0]))),
+        joints=joints, matched_joints=names,
+    )
+    findings.append(Finding(INFO, "PERIODIC", f"periodic mode: period {period:.3f}s ({'estimated' if est else 'given'}), "
+                            f"{len(cyc)} full cycles; lag searched per joint inside +-{half * 1e3:.0f} ms; "
+                            "no end-to-end final-pose check"))
+    if m["lag_s"] > lag_warn:
+        findings.append(Finding(WARN, "TRACKING_LAG", f"median joint lag {m['lag_s'] * 1e3:.0f} ms "
+                                f"(range {m['lag_min_s'] * 1e3:.0f} to {m['lag_max_s'] * 1e3:.0f} ms)"))
+    elif m["lag_s"] < -lag_warn:
+        findings.append(Finding(WARN, "TRACKING_LAG", f"executed motion leads the plan by {-m['lag_s'] * 1e3:.0f} ms; "
+                                "check which clock stamps the plan"))
+    worst = max(joints, key=lambda n: joints[n]["rms_error_after_lag"])
+    if joints[worst]["rms_error_after_lag"] > err_warn:
+        findings.append(Finding(WARN, "TRACKING_ERROR", f"{worst} rms error after lag is {joints[worst]['rms_error_after_lag']:.3f} rad "
+                                f"(limit {err_warn:.3f})"))
+    if drift is not None and drift == drift and drift > drift_warn:
+        findings.append(Finding(WARN, "GAIT_DEGRADES", f"per-cycle error grows {drift:.1f}x from the first to the last third "
+                                "of the run"))
+    if m["executed_coverage"] < 0.95:
+        findings.append(Finding(WARN, "EXEC_ENDS_EARLY", f"executed record covers {m['executed_coverage']:.0%} of the planned time"))
+    return m, findings, dict(t=grid, plan=P, ex=E, names=names, covered=covered, err=E - P)
