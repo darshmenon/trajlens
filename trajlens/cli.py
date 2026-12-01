@@ -174,7 +174,7 @@ def cmd_track(a):
               f"({m['rms_error_after_lag']:.4f} after per-joint lag)"
               + (f", error drift {m['error_drift']:.2f}x" if m["error_drift"] is not None else ""))
         for n, j in m["joints"].items():
-            lag = f"{j['lag_s'] * 1e3:+4.0f} ms" if j["lag_estimated"] else "  n/a   "
+            lag = (f"{j['lag_s'] * 1e3:+4.0f} ms" + ("*" if j["lag_at_limit"] else " ")) if j["lag_estimated"] else "  n/a    "
             print(f"  {n:<22} lag {lag}  rms {j['rms_error']:.4f}  after lag {j['rms_error_after_lag']:.4f}"
                   + (f"  swing ratio {j['gain']:.2f}" if j["gain"] is not None else ""))
     else:

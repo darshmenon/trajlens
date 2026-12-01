@@ -515,3 +515,13 @@ def test_coarse_sampling_and_missing_urdf_joints_are_noted():
     assert "COARSE_SAMPLING" in codes and "1 of 2 joints not found" in codes["JOINTS_NOT_IN_URDF"]
     fast = Trajectory(np.arange(0, 5, 0.01), np.column_stack([np.sin(np.arange(0, 5, 0.01))] * 2), ["a", "b"], "s", [])
     assert "COARSE_SAMPLING" not in {x.code for x in trajectory_findings(fast, analyze(fast))}
+
+
+def test_track_periodic_flags_a_lag_at_the_search_edge():
+    from trajlens.track import track_periodic
+    plan, ex = _gait(), _gait(delay=0.19)      # half a 0.4 s cycle is 0.2 s: the search window ends right there
+    m, f, _ = track_periodic(plan, ex)
+    assert any(j["lag_at_limit"] for j in m["joints"].values())
+    assert any(x.code == "LAG_AT_LIMIT" for x in f)
+    m2, f2, _ = track_periodic(_gait(), _gait(delay=0.05))
+    assert not any(j["lag_at_limit"] for j in m2["joints"].values())

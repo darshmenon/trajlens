@@ -173,6 +173,8 @@ def track_periodic(plan, ex, period=None, lag_warn=0.05, err_warn=0.05, drift_wa
                          gain=(float(np.ptp(Eq[covered][:, k]) / np.ptp(P[covered][:, k])) if moving[-1] else None), rms_error=float(np.sqrt(np.mean(err0[:, k] ** 2))), rms_error_after_lag=r,
                          max_error=float(np.max(np.abs(err0[:, k]))))
     lags = np.array(lags)
+    for k, n in enumerate(names):    # a lag at the edge of the search window is a limit, not a measurement
+        joints[n]["lag_at_limit"] = bool(moving[k] and abs(lags[k]) >= half - 2 * step)
     if not any(moving):
         raise TrajError(f"no joint swings by at least {min_swing:g} rad in the plan; lower --min-swing")
     mv = lags[np.array(moving)]
@@ -210,6 +212,10 @@ def track_periodic(plan, ex, period=None, lag_warn=0.05, err_warn=0.05, drift_wa
     if m["skipped_joints"]:
         findings.append(Finding(INFO, "LAG_SKIPPED", f"{len(m['skipped_joints'])} joint(s) swing less than {min_swing:g} rad "
                                 f"in the plan, lag not measured: {', '.join(m['skipped_joints'])}"))
+    edge = [n for n in names if joints[n]["lag_at_limit"]]
+    if edge:
+        findings.append(Finding(WARN, "LAG_AT_LIMIT", f"lag of {len(edge)} joint(s) sits at the edge of the +-{half * 1e3:.0f} ms "
+                                f"search window, so it is a lower bound, not a measurement: {', '.join(edge[:6])}"))
     findings.append(Finding(INFO, "PERIODIC", f"periodic mode: period {period:.3f}s ({'estimated' if est else 'given'}), "
                             f"{len(cyc)} full cycles; lag searched per joint inside +-{half * 1e3:.0f} ms; "
                             "no end-to-end final-pose check"))
