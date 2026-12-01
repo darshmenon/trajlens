@@ -124,11 +124,13 @@ def estimate_period(t, q, min_period=0.1, max_fraction=0.5):
     return float((k0 + j) * dt)
 
 
-def track_periodic(plan, ex, period=None, lag_warn=0.05, err_warn=0.05, drift_warn=1.5):
+def track_periodic(plan, ex, period=None, lag_warn=0.05, err_warn=0.05, drift_warn=1.5, min_swing=0.02):
     """Tracking for periodic motion such as a gait, where one end-to-end lag and a final-pose error mean nothing.
 
     The lag is searched per joint inside +-period/2 (a larger shift is the same motion one cycle off, so it is
     not a lag), the error is reported after removing that lag, and the error is followed cycle by cycle.
+    A joint whose planned swing (max minus min) is below `min_swing` rad has no lag to measure: its lag is taken as 0
+    and it is left out of the median and range of the lag.
     Returns (metrics dict, findings, aligned arrays), like track().
     """
     ip, ie, names, by_order = match_joints(plan, ex)
@@ -155,17 +157,25 @@ def track_periodic(plan, ex, period=None, lag_warn=0.05, err_warn=0.05, drift_wa
     E = _resample(ex.t, Eq, grid)
     err0 = (E - P)[covered]
     lags, rms_after, joints = [], [], {}
+    moving = []
     for k, n in enumerate(names):
-        s = estimate_lag(grid[covered], P[covered][:, k:k + 1], Eq[:, k:k + 1], max_lag=half, step=step, et=ex.t)
+        swing = float(np.ptp(P[covered][:, k]))
+        moving.append(swing >= min_swing)
+        s = estimate_lag(grid[covered], P[covered][:, k:k + 1], Eq[:, k:k + 1], max_lag=half, step=step, et=ex.t) \
+            if moving[-1] else 0.0
         tt = grid[covered] + s
         ok = (tt >= ex.t[0]) & (tt <= ex.t[-1])
         after = np.interp(tt[ok], ex.t, Eq[:, k]) - P[covered][ok, k]
         r = float(np.sqrt(np.mean(after ** 2))) if len(after) else float("nan")
         lags.append(s)
         rms_after.append(r)
-        joints[n] = dict(lag_s=float(s), rms_error=float(np.sqrt(np.mean(err0[:, k] ** 2))), rms_error_after_lag=r,
+        joints[n] = dict(lag_s=float(s), lag_estimated=moving[-1],
+                         gain=(float(np.ptp(Eq[covered][:, k]) / np.ptp(P[covered][:, k])) if moving[-1] else None), rms_error=float(np.sqrt(np.mean(err0[:, k] ** 2))), rms_error_after_lag=r,
                          max_error=float(np.max(np.abs(err0[:, k]))))
     lags = np.array(lags)
+    if not any(moving):
+        raise TrajError(f"no joint swings by at least {min_swing:g} rad in the plan; lower --min-swing")
+    mv = lags[np.array(moving)]
     # cycle by cycle error, each joint shifted by its own lag
     tg = grid[covered]
     n_cyc = int((tg[-1] - tg[0]) // period)
@@ -188,7 +198,8 @@ def track_periodic(plan, ex, period=None, lag_warn=0.05, err_warn=0.05, drift_wa
         drift = last / first if first > 1e-12 else float("nan")
     m = dict(
         periodic=True, period_s=float(period), period_estimated=est is not None,
-        lag_s=float(np.median(lags)), lag_min_s=float(lags.min()), lag_max_s=float(lags.max()),
+        lag_s=float(np.median(mv)), lag_min_s=float(mv.min()), lag_max_s=float(mv.max()),
+        skipped_joints=[n for n, mvg in zip(names, moving) if not mvg],
         rms_error=float(np.sqrt(np.mean(err0 ** 2))), max_error=float(np.max(np.abs(err0))),
         rms_error_after_lag=float(np.sqrt(np.mean(np.square(rms_after)))),
         cycles=len(cyc), cycle_rms=cyc, error_drift=drift,
@@ -196,6 +207,9 @@ def track_periodic(plan, ex, period=None, lag_warn=0.05, err_warn=0.05, drift_wa
         executed_coverage=float(min(1.0, (min(ex.t[-1], plan.t[-1]) - max(ex.t[0], plan.t[0])) / (plan.t[-1] - plan.t[0]))),
         joints=joints, matched_joints=names,
     )
+    if m["skipped_joints"]:
+        findings.append(Finding(INFO, "LAG_SKIPPED", f"{len(m['skipped_joints'])} joint(s) swing less than {min_swing:g} rad "
+                                f"in the plan, lag not measured: {', '.join(m['skipped_joints'])}"))
     findings.append(Finding(INFO, "PERIODIC", f"periodic mode: period {period:.3f}s ({'estimated' if est else 'given'}), "
                             f"{len(cyc)} full cycles; lag searched per joint inside +-{half * 1e3:.0f} ms; "
                             "no end-to-end final-pose check"))

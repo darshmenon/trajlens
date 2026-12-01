@@ -14,6 +14,8 @@ HINTS = {
     "ACC_OVER": "acceleration above the given limit; lower the acceleration scaling or add blending",
     "JERK_OVER": "jerk above the given limit; use a jerk-limited time parameterization or smooth the path",
     "JERK_SPIKE": "a sudden jerk peak, typically a velocity or direction jump at a waypoint; blend or time-parameterize with continuous acceleration",
+    "COARSE_SAMPLING": "record the trajectory faster (100 Hz or more) before trusting jerk, ROUGH or JERK_SPIKE",
+    "JOINTS_NOT_IN_URDF": "the joint names in the file differ from the URDF; check you passed the right URDF or rename the columns",
     "ROUGH": "high normalized jerk overall; the trajectory is noisy or piecewise-linear (try --smooth to see if it is sensor noise)",
     "STOP_START": "the arm comes to rest and restarts inside one trajectory; remove the stop or merge the segments",
     "SAMPLING_GAP": "samples are missing for a long time; derivatives are computed on each side of the gap separately",
@@ -52,6 +54,7 @@ class Config:
     near_limit: float = 0.02        # fraction of the position range that counts as "near" a limit
     vel_margin: float = 1.0         # velocity above limit * margin is VEL_OVER
     spike_ratio: float = 6.0        # a jerk peak above ratio * rms jerk is a JERK_SPIKE
+    coarse_dt: float = 0.1          # median step above this (s): jerk-based findings are unreliable
     rough_nj: float = 100.0         # normalized jerk above this is ROUGH (minimum-jerk reaching is about 19)
     stop_speed_frac: float = 0.02   # below this fraction of the peak speed counts as at rest
     stop_min_s: float = 0.1         # a rest this long between two movements is a STOP_START
@@ -109,6 +112,14 @@ def trajectory_findings(tr, m, cfg=Config(), limits=None):
         f.append(Finding(WARN, "TIME_JITTER", f"irregular sample times: {short:.0%} of steps are under "
                          f"{cfg.jitter_short:g}x and {long:.0%} over {cfg.jitter_long:g}x the median {med * 1e3:.0f} ms; "
                          "speeds and jerk are unreliable"))
+    if med > cfg.coarse_dt and np.isfinite(m["normalized_jerk"]):
+        f.append(Finding(INFO, "COARSE_SAMPLING", f"median sample step is {med * 1e3:.0f} ms (over {cfg.coarse_dt * 1e3:.0f} ms): "
+                         "jerk and ROUGH are not reliable at this rate"))
+    if limits:
+        missing = [n for n in names if n not in limits]
+        if missing:
+            f.append(Finding(INFO, "JOINTS_NOT_IN_URDF", f"{len(missing)} of {len(names)} joints not found in the URDF "
+                             f"(limits not checked): {', '.join(missing[:6])}{' ...' if len(missing) > 6 else ''}"))
     # limits
     for i, n in enumerate(names):
         jm = m["joints"][n]

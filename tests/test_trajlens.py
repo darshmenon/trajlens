@@ -479,3 +479,39 @@ def test_track_periodic_needs_a_period():
         track_periodic(plan, plan)
     with pytest.raises(TrajError):
         track_periodic(plan, plan, period=-1.0)
+
+
+def test_track_periodic_skips_lag_for_a_joint_that_barely_moves():
+    from trajlens.track import track_periodic
+    plan, ex = _gait(), _gait(delay=0.08)
+    still = np.random.default_rng(1).normal(0, 0.001, (len(plan.t), 1))
+    plan = Trajectory(plan.t, np.hstack([plan.q, still]), plan.names + ["d"], "synthetic", [])
+    ex = Trajectory(ex.t, np.hstack([ex.q, still[::-1]]), ex.names + ["d"], "synthetic", [])
+    m, f, _ = track_periodic(plan, ex)
+    assert m["skipped_joints"] == ["d"] and not m["joints"]["d"]["lag_estimated"]
+    assert m["lag_s"] == pytest.approx(0.08, abs=0.006)
+    assert abs(m["lag_max_s"] - 0.08) < 0.01 and abs(m["lag_min_s"] - 0.08) < 0.01
+    assert any(x.code == "LAG_SKIPPED" for x in f)
+    with pytest.raises(TrajError):
+        track_periodic(plan, ex, min_swing=10.0)
+
+
+def test_track_periodic_reports_swing_ratio():
+    from trajlens.track import track_periodic
+    plan = _gait()
+    ex = Trajectory(plan.t, plan.q * 0.9, plan.names, "synthetic", [])
+    m, _, _ = track_periodic(plan, ex)
+    assert all(j["gain"] == pytest.approx(0.9, abs=0.01) for j in m["joints"].values())
+
+
+def test_coarse_sampling_and_missing_urdf_joints_are_noted():
+    from trajlens.findings import trajectory_findings
+    from trajlens.metrics import analyze
+    t = np.arange(0, 20, 0.2)
+    tr = Trajectory(t, np.column_stack([np.sin(t), np.cos(t)]), ["a", "b"], "synthetic", [])
+    lim = {"a": {"lower": -4.0, "upper": 4.0, "velocity": 3.0}}
+    m = analyze(tr, lim)
+    codes = {x.code: str(x) for x in trajectory_findings(tr, m, limits=lim)}
+    assert "COARSE_SAMPLING" in codes and "1 of 2 joints not found" in codes["JOINTS_NOT_IN_URDF"]
+    fast = Trajectory(np.arange(0, 5, 0.01), np.column_stack([np.sin(np.arange(0, 5, 0.01))] * 2), ["a", "b"], "s", [])
+    assert "COARSE_SAMPLING" not in {x.code for x in trajectory_findings(fast, analyze(fast))}

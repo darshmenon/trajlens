@@ -167,14 +167,16 @@ def cmd_track(a):
     from trajlens.track import track, track_periodic
     plan, ex = _load(a.planned, a), load(a.executed, cols=_cols(a.cols), joints=None, rate=a.rate, topic=a.topic)
     if a.periodic or a.period:
-        m, f, al = track_periodic(plan, ex, period=a.period, err_warn=a.err_warn)
+        m, f, al = track_periodic(plan, ex, period=a.period, err_warn=a.err_warn, min_swing=a.min_swing)
         print(f"tracking {a.executed} against {a.planned} ({len(m['matched_joints'])} joints, periodic)")
         print(f"  period {m['period_s']:.3f} s, {m['cycles']} cycles; median lag {m['lag_s'] * 1e3:+.0f} ms "
               f"(range {m['lag_min_s'] * 1e3:+.0f} to {m['lag_max_s'] * 1e3:+.0f}), rms error {m['rms_error']:.4f} rad "
               f"({m['rms_error_after_lag']:.4f} after per-joint lag)"
               + (f", error drift {m['error_drift']:.2f}x" if m["error_drift"] is not None else ""))
         for n, j in m["joints"].items():
-            print(f"  {n:<22} lag {j['lag_s'] * 1e3:+4.0f} ms  rms {j['rms_error']:.4f}  after lag {j['rms_error_after_lag']:.4f}")
+            lag = f"{j['lag_s'] * 1e3:+4.0f} ms" if j["lag_estimated"] else "  n/a   "
+            print(f"  {n:<22} lag {lag}  rms {j['rms_error']:.4f}  after lag {j['rms_error_after_lag']:.4f}"
+                  + (f"  swing ratio {j['gain']:.2f}" if j["gain"] is not None else ""))
     else:
         m, f, al = track(plan, ex, max_lag=a.max_lag, err_warn=a.err_warn, final_warn=a.final_warn)
         print(f"tracking {a.executed} against {a.planned} ({len(m['matched_joints'])} joints)")
@@ -231,6 +233,8 @@ def build_parser():
     p.add_argument("--periodic", action="store_true",
                    help="periodic motion such as a gait: per-joint lag inside +-period/2, per-cycle error, no final-pose check")
     p.add_argument("--period", type=float, help="cycle length [s] for --periodic (estimated from the plan when omitted)")
+    p.add_argument("--min-swing", type=float, default=0.02, dest="min_swing",
+                   help="--periodic: joints that swing less than this in the plan [rad] get no lag estimate (default 0.02)")
     p.add_argument("--err-warn", type=float, default=0.05, dest="err_warn", help="max error that raises TRACKING_ERROR [rad]")
     p.add_argument("--final-warn", type=float, default=0.01, dest="final_warn")
     p.add_argument("--out")

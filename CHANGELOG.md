@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- New `track --periodic` (with `--period`, `--min-swing`): per-joint lag inside half a cycle, error after lag, swing ratio per joint, per-cycle error with `GAIT_DEGRADES`, no final-pose check. Joints that barely swing get no lag estimate (`LAG_SKIPPED`). Tried on one simulated OP3 rollout and synthetic gaits; not on a real robot.
+- New `COARSE_SAMPLING` (median step over 100 ms: jerk-based findings unreliable) and `JOINTS_NOT_IN_URDF` (joints in the file missing from the URDF) info findings.
 - Fixed: `--cols t=<header>`, which the "no time column" error suggests, had no effect, and `--cols t` crashed with a `TypeError`. It now names the time column in `analyze`, `compare` and `track` (both files); a malformed value is a one-line error with exit code 2.
 - Fixed: the missing-mujoco error suggested installing `trajlens[fk]` from PyPI, where that name is an unrelated project. It now gives the GitHub install.
 - Fixed: sensor noise on a still arm was reported as movements, jerk spikes and stops. Rest now has a 0.002 rad/s speed floor and a movement needs 0.002 rad of joint travel; a still record gets `NO_MOTION`.

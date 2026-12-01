@@ -87,7 +87,10 @@ Every other CSV column is treated as a joint unless you name the joints with `--
 | `SAMPLING_GAP` | a sampling step more than 10x the median |
 | `SLOW_PROFILE` | moving time more than 3x the velocity-limit bound (info) |
 | `FEW_SAMPLES` | fewer than 20 samples |
+| `COARSE_SAMPLING` | median sample step over 100 ms, so jerk and `ROUGH` are not reliable (info) |
+| `JOINTS_NOT_IN_URDF` | some joints in the file have no entry in the `--urdf` file, so their limits were not checked (info) |
 | `TRACKING_LAG`, `TRACKING_ERROR`, `TRACKING_FINAL`, `EXEC_ENDS_EARLY` | executed against planned |
+| `GAIT_DEGRADES`, `LAG_SKIPPED` | `track --periodic` only: error growing cycle by cycle, joints too still to measure a lag (info) |
 
 Every finding carries a hint in the JSON output.
 
@@ -126,6 +129,12 @@ trajlens track examples/data/ur3_smooth.csv examples/data/ur3_smooth_executed.cs
 
 The executed motion lags the plan by about 204 ms in both cases. Removing that lag drops the rms error from 0.071 to 0.012 rad, which says the error is mostly lag and not a wrong path. The jerky plan also ends 0.010 rad off, right at the final-pose limit.
 
+### Periodic motion (gaits)
+
+`trajlens track planned.csv executed.csv --periodic` is for walking gaits. It estimates the cycle length from the plan (or take `--period SECONDS`), searches each joint's lag only inside half a cycle so a whole-cycle shift is never reported as a lag, prints the error after that lag and a swing ratio (executed swing divided by planned swing) per joint, follows the error cycle by cycle, and skips the final-pose check. Joints that swing less than `--min-swing` (default 0.02 rad) in the plan get no lag estimate and are left out of the median and range.
+
+Tried on a 10 s simulated OP3 walking rollout (classical controller, 12 joints, run by the op3-bipedal-rl project): it found the 0.6 s period, 16 cycles, and a median lag of 60 ms; a hip-yaw joint that moves about 0.002 rad gave a meaningless lag, which is why `--min-swing` exists.
+
 ### A real recording
 
 `trajlens analyze ~/armdoc/docs/ur3_run.jsonl` on a recording of the UR3 in Gazebo made with armdoc (10 Hz, about 78 s, three separate moves):
@@ -135,6 +144,8 @@ The executed motion lags the plan by about 204 ms in both cases. Removing that l
 It flags the two long rests between the moves (`STOP_START`) and an 8 s hole in the recording (`SAMPLING_GAP`).
 
 ## Limits of the method
+
+- **Tested only on simulated data and on joint CSVs, never on a real arm or a real robot's gait.** op3-bipedal-rl (simulated OP3 rollout, `track --periodic`) and pickplace-rl-mobile (joint CSVs sampled at 5 Hz from a whole-body controller, `analyze` with a URDF) tried it; on the 5 Hz data `ROUGH` is not meaningful, which `COARSE_SAMPLING` now says.
 
 - **Periodic motion such as a walking gait is not what this is built for.** `track` can match the wrong cycle: on a simulated quadruped walk with a 400 ms gait cycle, the default `--max-lag 1` reported lags of 870 and 455 ms, and `--max-lag 0.2` gave 70 and 55 ms. Set `--max-lag` below one cycle. One lag is fitted for all joints, the final-pose check means nothing for a gait, and `ROUGH` (normalized jerk about 57000 to 59000 there) is a false alarm.
 - **Normalized jerk, and so `ROUGH`, depends on length.** It grows with the length of a movement. Three whole multi-phase demonstration episodes recorded at 5 Hz scored 1361, 2508 and 233249, the last being the 202 s episode, all flagged `ROUGH`. Compare it only between movements of similar length and sampling rate.
