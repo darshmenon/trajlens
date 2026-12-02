@@ -13,7 +13,7 @@ from trajlens.metrics import analyze, parse_urdf_limits
 
 
 def _common(p):
-    p.add_argument("--joints", help="comma separated joint names to keep")
+    p.add_argument("--joints", help="comma separated joint names to keep; a 0-based column number also works for CSV (0 = first column of the file) and a 0-based joint number for other formats")
     p.add_argument("--cols", help="name the CSV time column, as t=<header> (pick joint columns with --joints)")
     p.add_argument("--rate", type=float, help="sample rate in Hz when the CSV has no time column")
     p.add_argument("--topic", help="rosbag2 topic (joint_states or a trajectory topic)")

@@ -88,10 +88,16 @@ def load_csv(path, cols=None, joints=None, rate=None, **kw):
     if tcol is None and rate is None:
         raise TrajError(f"{path}: no time column found; headers: {header} (use --cols t=<header> or --rate HZ)")
     if joints:
-        missing = [j for j in joints if j not in header]
+        jidx, missing = [], []
+        for j in joints:
+            if j in header:
+                jidx.append(header.index(j))
+            elif j.isdigit() and int(j) < len(header) and int(j) != tcol:    # a column index, 0 = first column of the file
+                jidx.append(int(j))
+            else:
+                missing.append(j)
         if missing:
-            raise TrajError(f"{path}: joint column(s) {missing} not found; headers: {header}")
-        jidx = [header.index(j) for j in joints]
+            raise TrajError(f"{path}: joint column(s) {missing} not found; headers: {header} (names or 0-based column numbers)")
     else:
         jidx = [i for i in range(len(header)) if i != tcol]
     if not jidx:
@@ -256,9 +262,16 @@ def load(path, fmt=None, cols=None, joints=None, rate=None, topic=None, t0=None,
     else:
         raise TrajError(f"unknown format '{fmt}', expected csv, json or bag")
     if joints and fmt != "csv":
-        idx = [tr.names.index(j) for j in joints if j in tr.names]
-        if len(idx) != len(joints):
-            raise TrajError(f"{path}: joints {[j for j in joints if j not in tr.names]} not in {tr.names}")
+        idx, bad = [], []
+        for j in joints:
+            if j in tr.names:
+                idx.append(tr.names.index(j))
+            elif j.isdigit() and int(j) < len(tr.names):                   # joint number, 0 = first joint
+                idx.append(int(j))
+            else:
+                bad.append(j)
+        if bad:
+            raise TrajError(f"{path}: joints {bad} not in {tr.names} (names or 0-based joint numbers)")
         tr = Trajectory(tr.t, tr.q[:, idx], [tr.names[i] for i in idx], tr.source, tr.notes)
     for n in tr.notes:
         print(f"trajlens: {path}: {n}", file=sys.stderr)

@@ -229,7 +229,7 @@ def track_periodic(plan, ex, period=None, lag_warn=0.05, err_warn=0.05, drift_wa
     if joints[worst]["rms_error_after_lag"] > err_warn:
         findings.append(Finding(WARN, "TRACKING_ERROR", f"{worst} rms error after lag is {joints[worst]['rms_error_after_lag']:.3f} rad "
                                 f"(limit {err_warn:.3f})"))
-    if drift is not None and drift == drift and drift > drift_warn:
+    if drift is not None and drift == drift and drift > drift_warn and cyc and float(np.mean(cyc[-(len(cyc) // 3):])) > 0.5 * err_warn:
         findings.append(Finding(WARN, "GAIT_DEGRADES", f"per-cycle error grows {drift:.1f}x from the first to the last third "
                                 "of the run"))
     if m["executed_coverage"] < 0.95:

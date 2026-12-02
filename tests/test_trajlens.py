@@ -525,3 +525,27 @@ def test_track_periodic_flags_a_lag_at_the_search_edge():
     assert any(x.code == "LAG_AT_LIMIT" for x in f)
     m2, f2, _ = track_periodic(_gait(), _gait(delay=0.05))
     assert not any(j["lag_at_limit"] for j in m2["joints"].values())
+
+
+def test_track_periodic_clean_signal_gives_no_gait_alarm():
+    """A tiny error that triples over the run (all below the error limit) is not a degrading gait."""
+    from trajlens.track import track_periodic
+    plan, ex = _gait(), _gait(grow=0.0)
+    grow = np.linspace(1.0, 3.0, len(plan.t))[:, None]
+    ex = Trajectory(plan.t, plan.q + 0.0015 * grow * np.sin(40 * plan.t)[:, None], plan.names, "synthetic", [])
+    m, f, _ = track_periodic(plan, ex)
+    assert m["error_drift"] > 1.5
+    assert m["rms_error_after_lag"] < 0.01
+    assert not any(x.code == "GAIT_DEGRADES" for x in f)
+
+
+def test_joints_by_column_number_csv(tmp_path):
+    p = tmp_path / "a.csv"
+    p.write_text("t,a,b,c\n" + "".join(f"{i * 0.1},{i},{2 * i},{3 * i}\n" for i in range(20)))
+    by_name, by_index = load(str(p), joints=["c", "a"]), load(str(p), joints=["3", "1"])
+    assert by_index.names == by_name.names == ["c", "a"]
+    assert np.allclose(by_index.q, by_name.q)
+    with pytest.raises(TrajError):
+        load(str(p), joints=["0"])          # the time column is not a joint
+    with pytest.raises(TrajError):
+        load(str(p), joints=["9"])
