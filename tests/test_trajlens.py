@@ -549,3 +549,16 @@ def test_joints_by_column_number_csv(tmp_path):
         load(str(p), joints=["0"])          # the time column is not a joint
     with pytest.raises(TrajError):
         load(str(p), joints=["9"])
+
+
+def test_assumed_time_base_is_a_warning(tmp_path):
+    from trajlens.findings import trajectory_findings
+    from trajlens.metrics import analyze
+    tr = minjerk(51)
+    np.savetxt(tmp_path / "n.csv", tr.q, delimiter=",", header="x,y", comments="")
+    got = load(str(tmp_path / "n.csv"), rate=50)
+    codes = [f.code for f in trajectory_findings(got, analyze(got))]
+    assert "ASSUMED_TIME_BASE" in codes
+    ok = minjerk(51); write_csv(tmp_path / "t.csv", ok)
+    got2 = load(str(tmp_path / "t.csv"))
+    assert "ASSUMED_TIME_BASE" not in [f.code for f in trajectory_findings(got2, analyze(got2))]

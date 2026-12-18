@@ -22,6 +22,7 @@ HINTS = {
     "SLOW_PROFILE": "the trajectory takes much longer than the velocity limits require; raise the velocity scaling",
     "TIME_JITTER": "sample times are irregular (arrival-time stamps, a loaded machine); velocity, acceleration and jerk are unreliable, record the sensor stamps",
     "NO_MOTION": "no joint travels further than sensor noise; motion metrics are not meaningful",
+    "ASSUMED_TIME_BASE": "the file has no time column, so every speed, acceleration and jerk number depends on the --rate you gave; confirm the real sample rate before trusting them",
     "FEW_SAMPLES": "very few samples; derivative-based metrics are unreliable",
     "TRACKING_ERROR": "the executed motion deviates from the plan; check controller gains, payload and contact",
     "TRACKING_LAG": "the executed motion follows the plan late; check controller latency and the trajectory start time",
@@ -96,6 +97,9 @@ def trajectory_findings(tr, m, cfg=Config(), limits=None):
     f = []
     t, q, names = tr.t, tr.q, tr.names
     arr = m["_arrays"]
+    for note in getattr(tr, "notes", None) or []:
+        if note.startswith("no time column"):
+            f.append(Finding(WARN, "ASSUMED_TIME_BASE", note))
     if m["samples"] < cfg.few_samples:
         f.append(Finding(WARN, "FEW_SAMPLES", f"only {m['samples']} samples"))
     # sampling gaps
