@@ -242,6 +242,33 @@ def load_bag(path, topic=None, **kw):
 
 # ---------------------------------------------------------------- entry point
 
+# ---------------------------------------------------------------- NPZ
+
+def load_npz(path, rate=None, topic=None, **kw):
+    """numpy .npz frame dump: one 2-D array (frames x joints). `topic` names the array when the file holds several.
+    The file has no time base, so --rate is required and ASSUMED_TIME_BASE is raised."""
+    if rate is None or not (math.isfinite(rate) and rate > 0):
+        raise TrajError(f"{path}: .npz files have no time base; give --rate HZ (every speed and jerk number depends on it)")
+    try:
+        z = np.load(path, allow_pickle=False)
+    except FileNotFoundError:
+        raise TrajError(f"{path}: file not found") from None
+    except Exception as e:
+        raise TrajError(f"{path}: cannot read as .npz ({e})") from None
+    arrays = {k: z[k] for k in z.files if z[k].ndim == 2 and z[k].dtype.kind in "fiu"}
+    if topic is not None:
+        if topic not in arrays:
+            raise TrajError(f"{path}: array '{topic}' not found or not 2-D numeric; 2-D arrays: {sorted(arrays)}")
+        key = topic
+    elif len(arrays) == 1:
+        key = next(iter(arrays))
+    else:
+        raise TrajError(f"{path}: pick one array with --topic NAME; 2-D arrays: {sorted(arrays)}")
+    q = arrays[key].astype(float)
+    t = np.arange(len(q)) / float(rate)
+    return _finish(t, q, [f"{key}[{i}]" for i in range(q.shape[1])], path, notes=[f"no time column; assumed {rate} Hz"], **kw)
+
+
 def load(path, fmt=None, cols=None, joints=None, rate=None, topic=None, t0=None, t1=None):
     """Load a trajectory. fmt is 'csv', 'json' or 'bag'; guessed from the extension when omitted."""
     kw = dict(t0=t0, t1=t1)
@@ -249,6 +276,8 @@ def load(path, fmt=None, cols=None, joints=None, rate=None, topic=None, t0=None,
         low = path.lower()
         if os.path.isdir(path) or low.endswith((".db3", ".mcap")):
             fmt = "bag"
+        elif low.endswith(".npz"):
+            fmt = "npz"
         elif low.endswith((".json", ".jsonl", ".ndjson")):
             fmt = "json"
         else:
@@ -259,8 +288,10 @@ def load(path, fmt=None, cols=None, joints=None, rate=None, topic=None, t0=None,
         tr = load_json(path, **kw)
     elif fmt == "bag":
         tr = load_bag(path, topic=topic, **kw)
+    elif fmt == "npz":
+        tr = load_npz(path, rate=rate, topic=topic, **kw)
     else:
-        raise TrajError(f"unknown format '{fmt}', expected csv, json or bag")
+        raise TrajError(f"unknown format '{fmt}', expected csv, json, npz or bag")
     if joints and fmt != "csv":
         idx, bad = [], []
         for j in joints:

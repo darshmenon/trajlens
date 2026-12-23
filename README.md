@@ -2,7 +2,7 @@
 
 **Use it when** you want to know whether your robot arm's motion is smooth and within limits, for a planned path or a recorded one.
 
-**What it does:** reads a trajectory (joint angles over time: CSV, JSON, a recording or a rosbag2) and reports sudden jerks (abrupt changes of acceleration), speed or acceleration violations and slow motion, and says where they happen. No robot needed.
+**What it does:** reads a trajectory (joint angles over time: CSV, JSON, a numpy `.npz` frame dump with `--rate`, or a rosbag2) and reports sudden jerks (abrupt changes of acceleration), speed or acceleration violations and slow motion, and says where they happen. No robot needed.
 
 **What you get back** (excerpt):
 
@@ -90,6 +90,7 @@ Every other CSV column is treated as a joint unless you name the joints with `--
 | `COARSE_SAMPLING` | median sample step over 100 ms, so jerk and `ROUGH` are not reliable (info) |
 | `JOINTS_NOT_IN_URDF` | some joints in the file have no entry in the `--urdf` file, so their limits were not checked (info) |
 | `TRACKING_LAG`, `TRACKING_ERROR`, `TRACKING_FINAL`, `EXEC_ENDS_EARLY` | executed against planned |
+| `CLOCK_SHIFT`, `NO_JOINT_MATCH` | `track` only: planned and executed timestamps do not overlap (starts aligned), or they share no joint names (matched by column order) |
 | `GAIT_DEGRADES`, `LAG_SKIPPED` | `track --periodic` only: error growing cycle by cycle, joints too still to measure a lag (info) |
 
 Every finding carries a hint in the JSON output.
@@ -166,3 +167,20 @@ pytest
 ## License
 
 Apache-2.0
+
+## Tested on
+
+Only what was actually run (dates are when):
+- Unit tests and the example CSVs in `examples/data/`.
+- 2026-12-18: the 7 arm joint columns of episode 0 in `quadruped-dog-rl/docs/overnight_logs/reach_smoke_20261211/reach_hold_seed12_frames.npz` (a MuJoCo Go2 arm rollout, simulated). The file has no time base, so a made-up 0.1 s step was used; the jerk and speed numbers from that run are not meaningful. This is why `ASSUMED_TIME_BASE` now warns.
+- 2026-12-19: `trajlens analyze` with `examples/ur3_limits.urdf` on `UR3_ROS2_PICK_AND_PLACE/testing/_out/stall_trace/trace_1/mtc_robotiq_2f_140_cylinder_5cm_mesh_t11_1795985007.csv` (a saved Gazebo UR3 MTC pick, simulation, existing file, not rerun in a sim): 4772 samples over 47.74 s at a 10 ms median step, normalized jerk 195.5, wrist_1 at 80% of its velocity limit, and a `JERK_SPIKE` warning (6 spikes, worst 250 rad/s^3). The report prints the file's own time stamps (this one starts at 85.78 s), not time from zero. No error seen; the limits come from a UR3 URDF, not from this simulation's own config.
+
+## Works well with
+
+| Repo | How |
+|---|---|
+| [UR3_ROS2_PICK_AND_PLACE](https://github.com/darshmenon/UR3_ROS2_PICK_AND_PLACE) | source of planned paths |
+| [reachlens](https://github.com/darshmenon/reachlens) | reach check before the path is checked |
+| [ctrlbench](https://github.com/darshmenon/ctrlbench) | controller timing |
+
+More robotics tools and stacks: [github.com/darshmenon](https://github.com/darshmenon?tab=repositories). If this helps you, a star on the repos you use is appreciated.

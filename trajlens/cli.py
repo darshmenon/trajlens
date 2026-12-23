@@ -62,7 +62,9 @@ def _limits(a):
 def _tip(tr, a):
     if not getattr(a, "fk", False):
         return None
-    from trajlens.fk import tip_positions
+    from trajlens.fk import tip_positions, tip_positions_urdf
+    if a.urdf and not a.xml:                                # any serial arm: forward kinematics straight from the URDF
+        return tip_positions_urdf(tr, a.urdf, tip_link=getattr(a, "tip_link", None), tool_length=a.tool_length)
     return tip_positions(tr, xml=a.xml, tool_length=a.tool_length)
 
 
@@ -125,6 +127,8 @@ def cmd_analyze(a):
         out = _jsonable(m)
         out["findings"] = [x.to_dict() for x in f]
         out["source"] = a.file
+        from trajlens import _doctor_json as dj, __version__
+        out.update(dj.shared_fields("trajlens", __version__, out["findings"], 1 if a.strict and worst_level(f) in ("ERROR", "WARN") else 0))
         _write_json(out, a.json)
         print(f"wrote {a.json}")
     return 1 if a.strict and worst_level(f) in ("ERROR", "WARN") else 0
@@ -208,8 +212,9 @@ def build_parser():
         p.add_argument("--acc-limit", type=float, dest="acc_limit", help="acceleration limit for all joints [rad/s^2]")
         p.add_argument("--jerk-limit", type=float, dest="jerk_limit", help="jerk limit for all joints [rad/s^3]")
         p.add_argument("--smooth", type=int, help="moving-average window (samples) applied before differentiating")
-        p.add_argument("--fk", action="store_true", help="tip-space metrics through MuJoCo forward kinematics (UR3)")
-        p.add_argument("--xml", help="MuJoCo model for --fk (or set TRAJLENS_UR3_XML)")
+        p.add_argument("--fk", action="store_true", help="tip-space metrics through forward kinematics (URDF chain, or MuJoCo with --xml)")
+        p.add_argument("--xml", help="MuJoCo model for --fk (or set TRAJLENS_UR3_XML); without it, --fk with --urdf uses the URDF chain")
+        p.add_argument("--tip-link", dest="tip_link", help="last link of the chain for URDF --fk (default: the deepest link)")
         p.add_argument("--tool-length", type=float, default=0.0, dest="tool_length", help="tool length along the site z axis [m]")
         p.add_argument("--out", help="write a PNG report")
         p.add_argument("--json", help="write metrics and findings as JSON")

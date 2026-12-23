@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- `--fk` with `--urdf` (and no `--xml`) computes tip-space metrics from the URDF joint chain for any serial arm; `--tip-link` picks the last link. Pure numpy.
+- `.npz` input (needs `--rate`, `--topic` picks the array; raises `ASSUMED_TIME_BASE`). Test that every finding code is documented in the README.
 - New `ASSUMED_TIME_BASE` warning: a CSV without a time column is still refused unless `--rate` is given, but the assumed rate was only a stderr note. It is now a WARN finding (report, `--json`, `--strict`), since all speed, acceleration and jerk numbers depend on it.
 - New `track --periodic` (with `--period`, `--min-swing`): per-joint lag inside half a cycle, error after lag, swing ratio per joint, per-cycle error with `GAIT_DEGRADES`, no final-pose check. Joints that barely swing get no lag estimate (`LAG_SKIPPED`). Tried on one simulated OP3 rollout and synthetic gaits; not on a real robot.
 - New `COARSE_SAMPLING` (median step over 100 ms: jerk-based findings unreliable) and `JOINTS_NOT_IN_URDF` (joints in the file missing from the URDF) info findings.

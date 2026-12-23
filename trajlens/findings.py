@@ -44,9 +44,12 @@ class Finding:
         return f"{self.level:5} [{self.code}] {self.msg}"
 
     def to_dict(self):
-        d = {"level": self.level, "code": self.code, "message": self.msg, "hint": HINTS.get(self.code, "")}
+        from trajlens._doctor_json import severity
+        d = {"level": self.level, "code": self.code, "message": self.msg, "hint": HINTS.get(self.code, ""),
+             "severity": severity(self.level), "evidence": {}}              # severity/evidence: shared doctor schema
         if self.t is not None:
             d["t_start"], d["t_end"] = float(self.t[0]), float(self.t[1])
+            d["evidence"] = {"t_start": d["t_start"], "t_end": d["t_end"]}
         return d
 
 

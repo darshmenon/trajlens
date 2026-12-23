@@ -562,3 +562,54 @@ def test_assumed_time_base_is_a_warning(tmp_path):
     ok = minjerk(51); write_csv(tmp_path / "t.csv", ok)
     got2 = load(str(tmp_path / "t.csv"))
     assert "ASSUMED_TIME_BASE" not in [f.code for f in trajectory_findings(got2, analyze(got2))]
+
+
+def test_npz_needs_rate_and_flags_assumed_time(tmp_path):
+    import numpy as np
+    import pytest
+    from trajlens.io import TrajError, load
+    p = str(tmp_path / "f.npz")
+    np.savez(p, arm=np.cumsum(np.ones((50, 3)) * 0.01, axis=0), other=np.zeros(5))
+    with pytest.raises(TrajError):
+        load(p)
+    tr = load(p, rate=10.0)
+    assert tr.q.shape == (50, 3) and abs(tr.t[1] - 0.1) < 1e-9
+    assert any("assumed" in n for n in tr.notes)
+
+
+def test_every_finding_code_is_in_readme():
+    import os
+    from trajlens.findings import HINTS
+    readme = open(os.path.join(os.path.dirname(__file__), "..", "README.md"), encoding="utf-8").read()
+    missing = [c for c in HINTS if c not in readme]
+    assert not missing, missing
+
+
+def test_urdf_forward_kinematics_planar_two_link(tmp_path):
+    import numpy as np
+    from trajlens.fk import tip_positions_urdf
+    from trajlens.io import Trajectory
+    urdf = tmp_path / "a.urdf"
+    urdf.write_text("""<robot name="a"><link name="base"/><link name="l1"/><link name="l2"/><link name="tip"/>
+<joint name="j1" type="revolute"><parent link="base"/><child link="l1"/><axis xyz="0 0 1"/></joint>
+<joint name="j2" type="revolute"><parent link="l1"/><child link="l2"/><origin xyz="1 0 0"/><axis xyz="0 0 1"/></joint>
+<joint name="jt" type="fixed"><parent link="l2"/><child link="tip"/><origin xyz="1 0 0"/></joint></robot>""")
+    q = np.array([[0.0, 0.0], [np.pi / 2, 0.0], [0.0, np.pi / 2]])
+    tr = Trajectory(np.arange(3.0), q, ["j1", "j2"])
+    p = tip_positions_urdf(tr, str(urdf))
+    assert np.allclose(p, [[2, 0, 0], [0, 2, 0], [1, 1, 0]], atol=1e-9)
+
+
+def test_cli_analyze_json_has_shared_doctor_schema(tmp_path):
+    write_csv(tmp_path / "a.csv", minjerk(amp=(1.2, 0.0)))
+    (tmp_path / "r.urdf").write_text(URDF)
+    args = ["analyze", str(tmp_path / "a.csv"), "--urdf", str(tmp_path / "r.urdf"), "--json", str(tmp_path / "m.json")]
+    assert main(args) == 0
+    out = json.loads((tmp_path / "m.json").read_text())
+    assert out["schema_version"] == 1 and out["tool"] == "trajlens" and out["version"] and out["exit_code"] == 0
+    assert out["status"] in ("ok", "warn", "error") and out["samples"] == 401
+    assert out["findings"] and all({"code", "severity", "message", "evidence", "level"} <= set(f) for f in out["findings"])
+    assert all(f["severity"] == f["level"].lower() for f in out["findings"])
+    rc = main(args + ["--strict"])
+    again = json.loads((tmp_path / "m.json").read_text())
+    assert again["exit_code"] == rc
